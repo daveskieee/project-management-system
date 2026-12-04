@@ -7,7 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   FileSpreadsheet, Plus, CheckCircle2, XCircle, Clock, 
   DollarSign, AlertTriangle, Search, Filter, ShieldCheck, ShieldAlert,
-  User, Calendar, X, Check, ArrowRight, Building2, FileText, CheckSquare, Download, Printer
+  User, Calendar, X, Check, ArrowRight, Building2, FileText, CheckSquare, Download, Printer, Lock, Ban
 } from 'lucide-react';
 import { ChangeOrder, ProjectProfile } from '../types';
 import { exportToCsv, printRegisterTable } from '../utils/exportUtils';
@@ -19,7 +19,7 @@ interface ChangeOrderManagerProps {
   isAdmin?: boolean;
   userRole?: string;
   onSubmitChangeOrder?: (order: Partial<ChangeOrder>) => Promise<void> | void;
-  onUpdateChangeOrderStatus?: (id: string, status: 'APPROVED' | 'REJECTED', approvedAmount?: number) => Promise<void> | void;
+  onUpdateChangeOrderStatus?: (id: string, status: 'APPROVED' | 'REJECTED' | 'CANCELLED', approvedAmount?: number) => Promise<void> | void;
 }
 
 export default function ChangeOrderManager({
@@ -57,6 +57,51 @@ export default function ChangeOrderManager({
   const [targetOrder, setTargetOrder] = useState<ChangeOrder | null>(null);
   const [approvedAmountInput, setApprovedAmountInput] = useState<number>(0);
   const [approvalAction, setApprovalAction] = useState<'APPROVED' | 'REJECTED'>('APPROVED');
+
+  // Withdraw / Cancel State inside Details Modal
+  const [confirmingCancel, setConfirmingCancel] = useState<boolean>(false);
+  const [isCancelling, setIsCancelling] = useState<boolean>(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  const canWithdrawPending =
+    isAdmin ||
+    normalizedRole === 'ADMIN' ||
+    normalizedRole === 'SUPER_ADMIN' ||
+    normalizedRole === 'ENGINEER' ||
+    normalizedRole === 'PROJECT_MANAGER' ||
+    normalizedRole === 'PM' ||
+    normalizedRole === 'FINANCE';
+
+  const handleCloseDetailsModal = () => {
+    setSelectedOrder(null);
+    setConfirmingCancel(false);
+    setCancelError(null);
+  };
+
+  const handleConfirmWithdraw = async () => {
+    if (!selectedOrder || selectedOrder.status !== 'PENDING') return;
+    setCancelError(null);
+    setIsCancelling(true);
+    try {
+      if (onUpdateChangeOrderStatus) {
+        await onUpdateChangeOrderStatus(selectedOrder.id, 'CANCELLED');
+      }
+      logAuditEvent({
+        entityType: 'CIVIL_WORKS',
+        entityId: selectedOrder.id,
+        action: 'CHANGE_ORDER_CANCELLED',
+        actorName: 'Authorized Officer',
+        actorRole: normalizedRole || 'PROJECT_MANAGER',
+        details: `Withdrew / cancelled pending Change Order ${selectedOrder.orderNumber} (${selectedOrder.title}) for ${resolveOrderProject(selectedOrder)}. Amount: ₱${Number(selectedOrder.requestedAmount).toLocaleString()}`
+      });
+      setSelectedOrder({ ...selectedOrder, status: 'CANCELLED' });
+      setConfirmingCancel(false);
+    } catch (err: any) {
+      setCancelError(err?.message || 'Failed to withdraw change order.');
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
   const filteredOrders = changeOrders.filter(co => {
     if (statusFilter !== 'ALL' && co.status !== statusFilter) return false;
@@ -294,7 +339,7 @@ export default function ChangeOrderManager({
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <Filter className="w-4 h-4 text-slate-500 shrink-0" />
           <div className="flex gap-1.5 overflow-x-auto py-1">
-            {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((st) => (
+            {['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'].map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
@@ -411,6 +456,8 @@ export default function ChangeOrderManager({
                               ? 'bg-emerald-950/80 text-emerald-400 border-emerald-800'
                               : order.status === 'REJECTED'
                               ? 'bg-rose-950/80 text-rose-400 border-rose-800'
+                              : order.status === 'CANCELLED'
+                              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
                               : 'bg-amber-950/80 text-amber-400 border-amber-800 animate-pulse'
                           }`}
                         >
@@ -646,16 +693,28 @@ export default function ChangeOrderManager({
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4">
             <div className="p-6 pb-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-mono text-amber-400 font-bold">{selectedOrder.orderNumber}</span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                  selectedOrder.status === 'APPROVED' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                  selectedOrder.status === 'APPROVED'
+                    ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                    : selectedOrder.status === 'REJECTED'
+                    ? 'bg-rose-950 text-rose-300 border-rose-800'
+                    : selectedOrder.status === 'CANCELLED'
+                    ? 'bg-slate-800 text-slate-400 border-slate-700'
+                    : 'bg-amber-950 text-amber-300 border-amber-800'
                 }`}>
                   {selectedOrder.status}
                 </span>
+                {selectedOrder.status === 'APPROVED' && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                    <Lock className="w-3 h-3" />
+                    Locked in Contract Baseline
+                  </span>
+                )}
               </div>
               <button 
-                onClick={() => setSelectedOrder(null)} 
+                onClick={handleCloseDetailsModal} 
                 className="p-2 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -693,11 +752,62 @@ export default function ChangeOrderManager({
                   {selectedOrder.justification}
                 </p>
               </div>
+              {cancelError && (
+                <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700/70 text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{cancelError}</span>
+                </div>
+              )}
+
+              {confirmingCancel && selectedOrder.status === 'PENDING' && (
+                <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-700/60 text-amber-200 space-y-2">
+                  <p className="text-xs font-semibold">
+                    Withdraw {selectedOrder.orderNumber} ({selectedOrder.title})?
+                  </p>
+                  <p className="text-[11px] text-amber-300/80">
+                    This marks the order as CANCELLED for audit integrity and immediately removes ₱{Number(selectedOrder.requestedAmount).toLocaleString()} from Pending Executive Approval.
+                  </p>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isCancelling}
+                      onClick={() => setConfirmingCancel(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                    >
+                      Keep Pending
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isCancelling}
+                      onClick={handleConfirmWithdraw}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>{isCancelling ? 'Withdrawing...' : 'Confirm Withdraw'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-800">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <div>
+                {selectedOrder.status === 'PENDING' && canWithdrawPending && !confirmingCancel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCancelError(null);
+                      setConfirmingCancel(true);
+                    }}
+                    className="px-3.5 py-2 bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800/80 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5 transition-colors"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>Withdraw / Cancel Order</span>
+                  </button>
+                )}
+              </div>
               <button
-                onClick={() => setSelectedOrder(null)}
+                onClick={handleCloseDetailsModal}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Close

@@ -1976,11 +1976,14 @@ export default function App() {
     }
   };
 
-  const handleUpdateChangeOrderStatus = async (id: string, status: 'APPROVED' | 'REJECTED', approvedAmount?: number) => {
+  const handleUpdateChangeOrderStatus = async (id: string, status: 'APPROVED' | 'REJECTED' | 'CANCELLED', approvedAmount?: number) => {
+    const previousOrders = changeOrders;
     setChangeOrders(prev => prev.map(c => c.id === id ? { ...c, status, approvedAmount: approvedAmount !== undefined ? approvedAmount : c.approvedAmount } : c));
     try {
-      await fetch(`/api/change-orders/${id}`, {
+      const endpoint = status === 'CANCELLED' ? `/api/change-orders/${encodeURIComponent(id)}/cancel` : `/api/change-orders/${encodeURIComponent(id)}`;
+      const res = await fetch(endpoint, {
         method: 'PATCH',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status,
@@ -1988,8 +1991,19 @@ export default function App() {
           approvedBy: (typeof session === 'object' && session?.name) ? session.name : 'Operations Director'
         })
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        setChangeOrders(previousOrders);
+        throw new Error(errBody?.error || `Failed to update change order status (HTTP ${res.status}).`);
+      }
+      const updated = await res.json();
+      if (updated && updated.id) {
+        setChangeOrders(prev => prev.map(c => c.id === id ? { ...c, ...updated } : c));
+      }
     } catch (err) {
+      setChangeOrders(previousOrders);
       console.error('Failed to update change order status:', err);
+      throw err;
     }
   };
 

@@ -558,9 +558,11 @@ export interface ChangeOrder {
   requestedAmount: number;
   amount?: number;
   approvedAmount?: number | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   justification?: string;
   approvedBy?: string;
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
   scheduleImpactDays?: number;
   submittedDate?: string;
   approvedDate?: string | null;

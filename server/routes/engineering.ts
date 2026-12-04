@@ -331,6 +331,8 @@ async function ensureChangeOrderProjectColumns() {
     await pool.query(`
       ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_id TEXT;
       ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_name TEXT;
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP WITH TIME ZONE;
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
     `);
     changeOrderColumnsEnsured = true;
   } catch (err) {
@@ -349,6 +351,12 @@ function mapChangeOrderRow(c: any) {
     typeof c.justification === 'string'
       ? (c.justification.match(/^\[([^\]]+)\]/)?.[1]?.trim() || '')
       : '';
+  const cancelledAtIso =
+    c.cancelled_at instanceof Date
+      ? c.cancelled_at.toISOString()
+      : c.cancelled_at
+        ? new Date(c.cancelled_at).toISOString()
+        : null;
   return {
     id: c.id,
     orderNumber: c.orderNumber,
@@ -361,6 +369,8 @@ function mapChangeOrderRow(c: any) {
     status: c.status || 'PENDING',
     justification: c.justification || '',
     approvedBy: c.approvedBy || '',
+    cancelledAt: cancelledAtIso,
+    cancelledBy: c.cancelled_by || null,
     submittedDate: createdIso.split('T')[0],
     createdAt: createdIso,
   };
@@ -490,11 +500,102 @@ engineeringRouter.post('/change-orders', requireRole(['ADMIN', 'ENGINEER', 'FINA
   }
 });
 
+// PATCH /api/change-orders/:id/cancel — Withdraw / Cancel a PENDING change order (non-destructive)
+engineeringRouter.patch('/change-orders/:id/cancel', requireRole(['ADMIN', 'ENGINEER', 'FINANCE']), async (req: Request, res: Response) => {
+  try {
+    await ensureChangeOrderProjectColumns();
+    const { id } = req.params;
+    const existingRes = await pool.query('SELECT * FROM change_orders WHERE id = $1 LIMIT 1', [id]);
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Change order not found.' });
+    }
+
+    const current = existingRes.rows[0];
+    const currentStatus = String(current.status || '').toUpperCase();
+    if (currentStatus !== 'PENDING') {
+      return res.status(400).json({
+        error: 'Approved or finalized change orders cannot be cancelled; issue a reversing change order instead.'
+      });
+    }
+
+    const actorId = req.user?.id || 'usr-eng';
+    const actorRole = req.user?.role || 'ENGINEER';
+    const actorName = req.user?.name || 'Authorized Officer';
+
+    const updateRes = await pool.query(
+      `UPDATE change_orders
+       SET status = 'CANCELLED',
+           cancelled_at = NOW(),
+           cancelled_by = $1,
+           "updatedAt" = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [actorName, id]
+    );
+
+    const updated = mapChangeOrderRow(updateRes.rows[0]);
+
+    try {
+      const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+      const nowIso = new Date().toISOString();
+      const amountStr = Number(updated.requestedAmount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      await prisma.processAuditLog.create({
+        data: {
+          entityType: 'CIVIL_WORKS',
+          entityId: id,
+          action: 'CHANGE_ORDER_CANCELLED',
+          actorName,
+          actorRole,
+          details: `Change order ${updated.orderNumber} ("${updated.title}") was withdrawn/cancelled while PENDING. Requested Amount: ₱${amountStr}. [User: ${actorId}, Role: ${actorRole}, IP: ${clientIp}, Timestamp: ${nowIso}]`,
+        }
+      });
+      broadcastChange('auditLogs');
+    } catch (auditErr: any) {
+      console.warn('Process audit log error for change order cancel:', auditErr?.message);
+    }
+
+    invalidateAllDataCache();
+    broadcastChange('changeOrders');
+    return res.json(updated);
+  } catch (error) {
+    console.error('Error cancelling change order:', error);
+    return res.status(500).json({ error: 'Failed to cancel change order.' });
+  }
+});
+
 // PATCH /api/change-orders/:id
 engineeringRouter.patch('/change-orders/:id', requireRole(['ADMIN', 'FINANCE', 'ENGINEER']), async (req: Request, res: Response) => {
   try {
+    await ensureChangeOrderProjectColumns();
     const { id } = req.params;
     const { status, approvedAmount, approvedBy } = req.body;
+
+    // Enforce strict PENDING-only guard if transitioning to CANCELLED via PATCH /:id
+    if (String(status || '').toUpperCase() === 'CANCELLED') {
+      const existingRes = await pool.query('SELECT * FROM change_orders WHERE id = $1 LIMIT 1', [id]);
+      if (existingRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Change order not found.' });
+      }
+      if (String(existingRes.rows[0].status || '').toUpperCase() !== 'PENDING') {
+        return res.status(400).json({
+          error: 'Approved or finalized change orders cannot be cancelled; issue a reversing change order instead.'
+        });
+      }
+      const actorName = req.user?.name || approvedBy || 'Authorized Officer';
+      const updateRes = await pool.query(
+        `UPDATE change_orders
+         SET status = 'CANCELLED',
+             cancelled_at = NOW(),
+             cancelled_by = $1,
+             "updatedAt" = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [actorName, id]
+      );
+      invalidateAllDataCache();
+      broadcastChange('changeOrders');
+      return res.json(mapChangeOrderRow(updateRes.rows[0]));
+    }
 
     // PM / Site Engineer restriction: Cannot approve change order fund releases >= ₱1,000,000
     if (status === 'APPROVED' && (req.user?.role === 'ENGINEER' || req.user?.role === 'PROJECT_MANAGER')) {

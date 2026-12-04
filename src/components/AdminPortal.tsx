@@ -284,7 +284,7 @@ interface AdminPortalProps {
   onRecordPayment?: (paymentData: any) => Promise<void>;
   onDisbursePayroll?: (id?: string, all?: boolean) => Promise<void>;
   onSubmitChangeOrder?: (order: Partial<ChangeOrder>) => Promise<void> | void;
-  onUpdateChangeOrderStatus?: (id: string, status: 'APPROVED' | 'REJECTED', approvedAmount?: number) => Promise<void> | void;
+  onUpdateChangeOrderStatus?: (id: string, status: 'APPROVED' | 'REJECTED' | 'CANCELLED', approvedAmount?: number) => Promise<void> | void;
   onSubmitRfi?: (rfi: Partial<ProjectRFI>) => Promise<void> | void;
   onAnswerRfi?: (id: string, answer: string, status: 'OPEN' | 'UNDER_REVIEW' | 'ANSWERED' | 'CLOSED') => Promise<void> | void;
   onUpdateQuotationStatus?: (id: string, status: any, notes?: string) => Promise<void> | void;
