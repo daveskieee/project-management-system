@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { prisma, pool } from '../db';
 import { broadcastChange, invalidateAllDataCache } from '../events';
@@ -323,23 +324,90 @@ engineeringRouter.delete('/documents/:id', requireRole(['ADMIN', 'ENGINEER']), a
 // CHANGE ORDERS REST API
 // ============================================================================
 
+let changeOrderColumnsEnsured = false;
+async function ensureChangeOrderProjectColumns() {
+  if (changeOrderColumnsEnsured) return;
+  try {
+    await pool.query(`
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_id TEXT;
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_name TEXT;
+    `);
+    changeOrderColumnsEnsured = true;
+  } catch (err) {
+    console.warn('Could not verify change_orders project columns:', err);
+  }
+}
+
+function mapChangeOrderRow(c: any) {
+  const createdIso =
+    c.createdAt instanceof Date
+      ? c.createdAt.toISOString()
+      : c.createdAt
+        ? new Date(c.createdAt).toISOString()
+        : new Date().toISOString();
+  const projectNameFromJustification =
+    typeof c.justification === 'string'
+      ? (c.justification.match(/^\[([^\]]+)\]/)?.[1]?.trim() || '')
+      : '';
+  return {
+    id: c.id,
+    orderNumber: c.orderNumber,
+    title: c.title,
+    projectId: c.project_id || c.projectId || undefined,
+    projectName: c.project_name || c.projectName || projectNameFromJustification || '',
+    contractorName: c.contractorName,
+    requestedAmount: Number(c.requestedAmount || 0),
+    approvedAmount: c.approvedAmount !== null && c.approvedAmount !== undefined ? Number(c.approvedAmount) : null,
+    status: c.status || 'PENDING',
+    justification: c.justification || '',
+    approvedBy: c.approvedBy || '',
+    submittedDate: createdIso.split('T')[0],
+    createdAt: createdIso,
+  };
+}
+
+async function generateNextChangeOrderNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `CO-${year}-`;
+  const existingRes = await pool.query(
+    `SELECT "orderNumber" FROM change_orders WHERE "orderNumber" LIKE $1`,
+    [`${prefix}%`]
+  );
+  let maxSeq = 0;
+  for (const row of existingRes.rows || []) {
+    const numStr = String(row.orderNumber || '').slice(prefix.length);
+    const parsed = parseInt(numStr, 10);
+    if (!Number.isNaN(parsed) && parsed > maxSeq) {
+      maxSeq = parsed;
+    }
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+}
+
 // GET /api/change-orders
 engineeringRouter.get('/change-orders', async (req: Request, res: Response) => {
   try {
-    const dbCOs = await prisma.changeOrder.findMany({ orderBy: { createdAt: 'desc' } });
-    const changeOrders = dbCOs.map((c: any) => ({
-      id: c.id,
-      orderNumber: c.orderNumber,
-      title: c.title,
-      contractorName: c.contractorName,
-      requestedAmount: Number(c.requestedAmount || 0),
-      approvedAmount: c.approvedAmount ? Number(c.approvedAmount) : null,
-      status: c.status,
-      justification: c.justification,
-      approvedBy: c.approvedBy || '',
-      createdAt: c.createdAt.toISOString()
-    }));
-    res.json(changeOrders);
+    await ensureChangeOrderProjectColumns();
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
+
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (projectId && projectId !== 'ALL') {
+      params.push(projectId);
+      conditions.push(`project_id = $${params.length}`);
+    }
+    if (status && status !== 'ALL') {
+      params.push(status);
+      conditions.push(`UPPER(status) = $${params.length}`);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const dbRes = await pool.query(
+      `SELECT * FROM change_orders ${whereSql} ORDER BY "createdAt" DESC`,
+      params
+    );
+    res.json((dbRes.rows || []).map(mapChangeOrderRow));
   } catch (error) {
     console.error('Error fetching change orders:', error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -349,29 +417,76 @@ engineeringRouter.get('/change-orders', async (req: Request, res: Response) => {
 // POST /api/change-orders
 engineeringRouter.post('/change-orders', requireRole(['ADMIN', 'ENGINEER', 'FINANCE']), async (req: Request, res: Response) => {
   try {
-    const { title, contractorName, requestedAmount, justification, orderNumber } = req.body;
-    if (!title || !requestedAmount) {
-      return res.status(400).json({ error: 'Title and requested amount are required' });
-    }
-    const count = await prisma.changeOrder.count();
-    const num = orderNumber || `CO-${new Date().getFullYear()}-${String(count + 1).padStart(3, '0')}`;
-    const created = await prisma.changeOrder.create({
-      data: {
-        orderNumber: num,
-        title: title.trim(),
-        contractorName: contractorName || 'SolidFoundations Engineering',
-        requestedAmount: Number(requestedAmount) || 0,
-        justification: justification || '',
-        status: 'PENDING'
-      }
-    });
+    await ensureChangeOrderProjectColumns();
+    const {
+      title,
+      contractorName,
+      tradeContractor,
+      requestedAmount,
+      justification,
+      projectId,
+      project_id,
+      projectName,
+      project_name,
+      status,
+    } = req.body || {};
 
-    broadcastChange('changeOrders');
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    const numericAmount = Number(requestedAmount);
+    if (!cleanTitle || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ error: 'Variation title and a valid requested amount (> 0) are required.' });
+    }
+
+    let resolvedProjectId = typeof (projectId || project_id) === 'string' ? String(projectId || project_id).trim() : '';
+    let resolvedProjectName = typeof (projectName || project_name) === 'string' ? String(projectName || project_name).trim() : '';
+
+    if (resolvedProjectId && !resolvedProjectName) {
+      const pRes = await pool.query('SELECT name FROM commercial_projects WHERE id = $1 LIMIT 1', [resolvedProjectId]).catch(() => ({ rows: [] }));
+      if (pRes.rows[0]?.name) resolvedProjectName = String(pRes.rows[0].name);
+    } else if (!resolvedProjectId && resolvedProjectName) {
+      const pRes = await pool.query('SELECT id FROM commercial_projects WHERE LOWER(name) = LOWER($1) LIMIT 1', [resolvedProjectName]).catch(() => ({ rows: [] }));
+      if (pRes.rows[0]?.id) resolvedProjectId = String(pRes.rows[0].id);
+    }
+
+    const cleanContractor = String(contractorName || tradeContractor || 'SolidFoundations Engineering').trim();
+    const cleanJustification = typeof justification === 'string' ? justification.trim() : '';
+    const cleanStatus = ['PENDING', 'APPROVED', 'REJECTED'].includes(String(status || '').toUpperCase())
+      ? String(status).toUpperCase()
+      : 'PENDING';
+
+    const nextOrderNumber = await generateNextChangeOrderNumber();
+    const newId = crypto.randomUUID();
+
+    const insertRes = await pool.query(
+      `INSERT INTO change_orders (
+        id, "orderNumber", title, "contractorName", "requestedAmount",
+        "approvedAmount", status, justification, "approvedBy",
+        project_id, project_name, "createdAt", "updatedAt"
+      ) VALUES (
+        $1, $2, $3, $4, $5,
+        NULL, $6, $7, NULL,
+        $8, $9, NOW(), NOW()
+      ) RETURNING *`,
+      [
+        newId,
+        nextOrderNumber,
+        cleanTitle,
+        cleanContractor,
+        numericAmount,
+        cleanStatus,
+        cleanJustification,
+        resolvedProjectId || null,
+        resolvedProjectName || null,
+      ]
+    );
+
+    const created = mapChangeOrderRow(insertRes.rows[0]);
     invalidateAllDataCache();
-    res.json(created);
-  } catch (error) {
+    broadcastChange('changeOrders');
+    return res.status(201).json(created);
+  } catch (error: any) {
     console.error('Error creating change order:', error);
-    res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ error: error?.message || 'Failed to create change order.' });
   }
 });
 

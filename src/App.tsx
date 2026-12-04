@@ -492,7 +492,10 @@ export default function App() {
 
   const fetchChangeOrders = useCallback(async () => {
     try {
-      const res = await fetch('/api/change-orders');
+      const res = await fetch('/api/change-orders', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setChangeOrders(Array.isArray(data) ? data.filter((co: any) => !isTombstoned(co.id)) : []);
@@ -1931,14 +1934,17 @@ export default function App() {
     const tempId = `co-opt-${Date.now()}`;
     const optimisticCo: any = {
       id: tempId,
-      orderNumber: order.orderNumber || `CO-${Date.now().toString().slice(-4)}`,
+      orderNumber: order.orderNumber || `CO-${new Date().getFullYear()}-NEW`,
       title: order.title || 'Change Request',
+      projectId: order.projectId,
+      projectName: order.projectName || '',
       contractorName: order.contractorName || 'LDM Construction Crew',
       requestedAmount: Number(order.requestedAmount || 0),
       approvedAmount: null,
       status: 'PENDING',
       justification: order.justification || '',
       approvedBy: null,
+      submittedDate: new Date().toISOString().split('T')[0],
       createdAt: new Date().toISOString(),
       ...order
     };
@@ -1947,6 +1953,7 @@ export default function App() {
     try {
       const res = await fetch('/api/change-orders', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(order)
       });
@@ -1954,13 +1961,18 @@ export default function App() {
         const created = await res.json();
         if (created && created.id) {
           setChangeOrders(prev => prev.map(c => c.id === tempId ? created : c));
+        } else {
+          await fetchChangeOrders();
         }
       } else {
+        const errBody = await res.json().catch(() => ({}));
         setChangeOrders(prev => prev.filter(c => c.id !== tempId));
+        throw new Error(errBody?.error || `Failed to create change order (HTTP ${res.status}).`);
       }
     } catch (err) {
       setChangeOrders(prev => prev.filter(c => c.id !== tempId));
       console.error('Failed to submit change order:', err);
+      throw err;
     }
   };
 

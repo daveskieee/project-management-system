@@ -4,9 +4,9 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Users, UserPlus, HardHat, DollarSign, Search, Edit3, Trash2, 
-  Check, X, Plus, ShieldCheck, Building2, RefreshCw, CheckCircle2, AlertCircle, Lock 
+import {
+  Users, UserPlus, HardHat, DollarSign, Search, Edit3, Trash2,
+  Check, X, Plus, ShieldCheck, Building2, RefreshCw, CheckCircle2, AlertCircle, Lock
 } from 'lucide-react';
 import { ProjectProfile, SiteWorker, UserSession, Contractor } from '../types';
 import { normalizeRole, UserRole } from '../utils/rbac';
@@ -54,7 +54,7 @@ export default function WorkerMasterlistManager({
     });
   };
 
-  const [workers, setWorkers] = useState<SiteWorker[]>(() => 
+  const [workers, setWorkers] = useState<SiteWorker[]>(() =>
     contractors && contractors.length > 0 ? mapContractorsToWorkers(contractors) : []
   );
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -205,7 +205,7 @@ export default function WorkerMasterlistManager({
     try {
       const res = await fetch(`/api/workers/${editingWorker.id}`, {
         method: 'PATCH',
-        headers: { 
+        headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -252,17 +252,17 @@ export default function WorkerMasterlistManager({
   // Filtered list
   const filteredWorkers = useMemo(() => {
     return workers.filter(w => {
-      const matchesSearch = !searchQuery.trim() || 
-        w.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+      const matchesSearch = !searchQuery.trim() ||
+        w.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         w.position.toLowerCase().includes(searchQuery.toLowerCase());
-      
+
       const matchesPosition = selectedFilterPosition === 'ALL' || w.position.toLowerCase().includes(selectedFilterPosition.toLowerCase());
 
       const workerStatus = (w.status || 'Active').toLowerCase();
-      const matchesStatus = 
+      const matchesStatus =
         statusFilter === 'ALL' ? true :
-        statusFilter === 'ACTIVE' ? workerStatus === 'active' :
-        workerStatus !== 'active';
+          statusFilter === 'ACTIVE' ? workerStatus === 'active' :
+            workerStatus !== 'active';
 
       return matchesSearch && matchesPosition && matchesStatus;
     });
@@ -270,7 +270,7 @@ export default function WorkerMasterlistManager({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 text-slate-100 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      
+
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold backdrop-blur-md border bg-emerald-950/90 text-emerald-200 border-emerald-500/50 animate-slideDown">
@@ -352,16 +352,14 @@ export default function WorkerMasterlistManager({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  statusFilter === tab.id
-                    ? 'bg-amber-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${statusFilter === tab.id
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                  }`}
               >
                 <span>{tab.label}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                  statusFilter === tab.id ? 'bg-slate-950/20 text-slate-950 font-black' : 'bg-slate-800 text-slate-400'
-                }`}>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${statusFilter === tab.id ? 'bg-slate-950/20 text-slate-950 font-black' : 'bg-slate-800 text-slate-400'
+                  }`}>
                   {tab.count}
                 </span>
               </button>
@@ -384,11 +382,11 @@ export default function WorkerMasterlistManager({
         <div className={`p-4 border-b ${isDark ? 'border-slate-800' : 'border-slate-100'} flex items-center justify-between`}>
           <div className="flex items-center gap-2">
             <h2 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              {statusFilter === 'ACTIVE' 
-                ? 'Active Labor Workforce' 
-                : statusFilter === 'INACTIVE' 
-                ? 'Inactive / Suspended Personnel' 
-                : 'Total Labor Workforce Masterlist'} ({filteredWorkers.length} workers)
+              {statusFilter === 'ACTIVE'
+                ? 'Active Labor Workforce'
+                : statusFilter === 'INACTIVE'
+                  ? 'Inactive / Suspended Personnel'
+                  : 'Total Labor Workforce Masterlist'} ({filteredWorkers.length} workers)
             </h2>
           </div>
           <div className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'} font-mono`}>
@@ -414,7 +412,7 @@ export default function WorkerMasterlistManager({
               {filteredWorkers.map((w, idx) => (
                 <tr key={w.id} className={`${isDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50/80'} transition-colors`}>
                   <td className="py-3 px-4 font-mono text-slate-500">{idx + 1}</td>
-                  
+
                   {/* Name */}
                   <td className="py-3 px-4 max-w-[200px] sm:max-w-[240px]">
                     <div
@@ -452,15 +450,14 @@ export default function WorkerMasterlistManager({
                           <button
                             key={proj.id}
                             onClick={() => handleToggleProjectAssignment(w.id, proj.id, isAssigned)}
-                            className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer border ${
-                              isAssigned
-                                ? isDark
-                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-mono text-[10px]'
-                                  : 'bg-amber-500/15 text-amber-900 border border-amber-500/30 font-medium text-[11px]'
-                                : isDark
-                                  ? 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300 font-mono text-[10px]'
-                                  : 'bg-slate-100 text-slate-500 border-slate-200 hover:text-slate-800 font-mono text-[10px]'
-                            }`}
+                            className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer border ${isAssigned
+                              ? isDark
+                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-mono text-[10px]'
+                                : 'bg-amber-500/15 text-amber-900 border border-amber-500/30 font-medium text-[11px]'
+                              : isDark
+                                ? 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300 font-mono text-[10px]'
+                                : 'bg-slate-100 text-slate-500 border-slate-200 hover:text-slate-800 font-mono text-[10px]'
+                              }`}
                             title={isAssigned ? `Assigned to ${proj.name}. Click to unassign.` : `Click to assign to ${proj.name}.`}
                           >
                             {proj.name.slice(0, 14)}...
@@ -472,11 +469,10 @@ export default function WorkerMasterlistManager({
 
                   {/* Status */}
                   <td className="py-3 px-4 text-center">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      w.status === 'Active'
-                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${w.status === 'Active'
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400'
+                      }`}>
                       {w.status}
                     </span>
                   </td>
@@ -507,7 +503,7 @@ export default function WorkerMasterlistManager({
                 <UserPlus className="w-5 h-5 text-amber-400" />
                 <h3 className="font-bold text-white text-sm">Register Labor Personnel</h3>
               </div>
-              <button 
+              <button
                 onClick={() => setIsAddModalOpen(false)}
                 className="text-slate-400 hover:text-white p-1 cursor-pointer"
               >
@@ -674,11 +670,10 @@ export default function WorkerMasterlistManager({
                       const ot = Number(((dr / 8) * 1.25).toFixed(2));
                       setEditingWorker({ ...editingWorker, dailyRate: dr, hourlyOtRate: ot });
                     }}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-white font-mono ${
-                      !canEditWageRates 
-                        ? 'border-slate-800 bg-slate-900/60 text-slate-400 cursor-not-allowed opacity-75' 
-                        : 'border-slate-700'
-                    }`}
+                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-white font-mono ${!canEditWageRates
+                      ? 'border-slate-800 bg-slate-900/60 text-slate-400 cursor-not-allowed opacity-75'
+                      : 'border-slate-700'
+                      }`}
                   />
                 </div>
                 <div>
@@ -698,17 +693,16 @@ export default function WorkerMasterlistManager({
                       if (!canEditWageRates) return;
                       setEditingWorker({ ...editingWorker, hourlyOtRate: parseFloat(e.target.value) || 0 });
                     }}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-white font-mono ${
-                      !canEditWageRates 
-                        ? 'border-slate-800 bg-slate-900/60 text-slate-400 cursor-not-allowed opacity-75' 
-                        : 'border-slate-700'
-                    }`}
+                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-white font-mono ${!canEditWageRates
+                      ? 'border-slate-800 bg-slate-900/60 text-slate-400 cursor-not-allowed opacity-75'
+                      : 'border-slate-700'
+                      }`}
                   />
                 </div>
               </div>
 
               {!canEditWageRates && (
-                <div 
+                <div
                   className="flex items-center gap-1.5 p-2 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-300 text-[11px]"
                   title="Wage rates can only be modified by Finance or HR."
                 >

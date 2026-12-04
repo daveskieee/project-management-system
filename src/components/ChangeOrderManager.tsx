@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   FileSpreadsheet, Plus, CheckCircle2, XCircle, Clock, 
   DollarSign, AlertTriangle, Search, Filter, ShieldCheck, ShieldAlert,
@@ -40,10 +40,17 @@ export default function ChangeOrderManager({
   // Form State
   const [formTitle, setFormTitle] = useState('');
   const [formContractor, setFormContractor] = useState('SolidFoundations Engineering');
-  const [formProject, setFormProject] = useState(projects[0]?.name || 'LDM Prime Residential Build');
+  const [formProject, setFormProject] = useState(projects[0]?.name || '');
   const [formAmount, setFormAmount] = useState<number>(150000);
   const [formJustification, setFormJustification] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!formProject && projects.length > 0) {
+      setFormProject(projects[0].name);
+    }
+  }, [projects, formProject]);
 
   // Approval Modal State
   const [showApproveModal, setShowApproveModal] = useState<boolean>(false);
@@ -85,18 +92,21 @@ export default function ChangeOrderManager({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTitle.trim() || formAmount <= 0) return;
+    if (!formTitle.trim() || formAmount <= 0) {
+      setSubmitError('Please enter a variation title and a requested amount greater than ₱0.');
+      return;
+    }
 
+    setSubmitError(null);
     setIsSubmitting(true);
     try {
       const todayStr = new Date().toISOString().split('T')[0];
-      const matchedProj = projects.find(p => p.name === formProject);
+      const matchedProj = projects.find(p => p.name === formProject) || projects[0];
       const newOrder: Partial<ChangeOrder> = {
-        orderNumber: `CO-${new Date().getFullYear()}-${String(changeOrders.length + 1).padStart(3, '0')}`,
         title: formTitle.trim(),
         projectId: matchedProj?.id,
-        projectName: formProject,
-        contractorName: formContractor,
+        projectName: matchedProj?.name || formProject,
+        contractorName: formContractor.trim() || 'SolidFoundations Engineering',
         requestedAmount: Number(formAmount),
         status: 'PENDING',
         submittedDate: todayStr,
@@ -110,9 +120,11 @@ export default function ChangeOrderManager({
 
       setFormTitle('');
       setFormJustification('');
+      setSubmitError(null);
       setShowSubmitModal(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to submit change order:', err);
+      setSubmitError(err?.message || 'Failed to submit change order. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -483,6 +495,12 @@ export default function ChangeOrderManager({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+              {submitError && (
+                <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700/70 text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{submitError}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">Variation Title</label>
                 <input

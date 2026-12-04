@@ -242,7 +242,7 @@ legacyParcelsRouter.get('/all-data', async (req: Request, res: Response) => {
       prisma.dailySiteLog.findMany({ orderBy: { date: 'desc' }, take: 30 }),
       prisma.projectDocument.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.projectRisk.findMany({ orderBy: { riskScore: 'desc' } }),
-      prisma.changeOrder.findMany({ orderBy: { createdAt: 'desc' } }),
+      pool.query('SELECT * FROM change_orders ORDER BY "createdAt" DESC').then(r => r.rows).catch(() => []),
       pool.query('SELECT * FROM government_permits ORDER BY expiry_date ASC NULLS LAST, created_at DESC').catch(() => ({ rows: [] })),
       pool.query('SELECT * FROM schedule_events ORDER BY event_date ASC, start_time ASC').catch(() => ({ rows: [] })),
       pool.query(`
@@ -746,39 +746,46 @@ legacyParcelsRouter.get('/all-data', async (req: Request, res: Response) => {
             return false;
           });
 
+    const mapAllDataCO = (c: any) => {
+      const createdIso =
+        c.createdAt instanceof Date
+          ? c.createdAt.toISOString()
+          : c.createdAt
+            ? new Date(c.createdAt).toISOString()
+            : new Date().toISOString();
+      const projFromJust =
+        typeof c.justification === 'string'
+          ? (c.justification.match(/^\[([^\]]+)\]/)?.[1]?.trim() || '')
+          : '';
+      return {
+        id: c.id,
+        orderNumber: c.orderNumber,
+        title: c.title,
+        projectId: c.project_id || c.projectId || undefined,
+        projectName: c.project_name || c.projectName || projFromJust || '',
+        contractorName: c.contractorName,
+        requestedAmount: Number(c.requestedAmount || 0),
+        approvedAmount: c.approvedAmount !== null && c.approvedAmount !== undefined ? Number(c.approvedAmount) : null,
+        status: c.status || 'PENDING',
+        justification: c.justification || '',
+        approvedBy: c.approvedBy || '',
+        submittedDate: createdIso.split('T')[0],
+        createdAt: createdIso,
+      };
+    };
+
     const changeOrders = isFinanceOrAdmin
-      ? dbCOs.map(c => ({
-          id: c.id,
-          orderNumber: c.orderNumber,
-          title: c.title,
-          contractorName: c.contractorName,
-          requestedAmount: Number(c.requestedAmount || 0),
-          approvedAmount: c.approvedAmount ? Number(c.approvedAmount) : null,
-          status: c.status,
-          justification: c.justification,
-          approvedBy: c.approvedBy || '',
-          createdAt: c.createdAt.toISOString()
-        }))
-      : (isClient || isTimekeeper || authorizedProjectIds.size === 0)
+      ? (dbCOs || []).map(mapAllDataCO)
+      : (isClient || isTimekeeper)
         ? []
-        : dbCOs
+        : (dbCOs || [])
             .filter((c: any) => {
               if (isExplicitlyCompanyWide(c)) return true;
-              if (c.projectId && authorizedProjectIds.has(c.projectId)) return true;
-              return false;
+              const pid = c.project_id || c.projectId;
+              if (pid) return authorizedProjectIds.has(pid);
+              return true;
             })
-            .map(c => ({
-              id: c.id,
-              orderNumber: c.orderNumber,
-              title: c.title,
-              contractorName: c.contractorName,
-              requestedAmount: Number(c.requestedAmount || 0),
-              approvedAmount: c.approvedAmount ? Number(c.approvedAmount) : null,
-              status: c.status,
-              justification: c.justification,
-              approvedBy: c.approvedBy || '',
-              createdAt: c.createdAt.toISOString()
-            }));
+            .map(mapAllDataCO);
 
     const laborAllocations = isFinanceOrAdmin
       ? (dbAllocRes.rows || []).map((r: any) => ({

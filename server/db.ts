@@ -366,6 +366,10 @@ export async function initializeDatabaseTables() {
       -- Extended Payroll column enhancements for exact payroll_run_id matching
       ALTER TABLE extended_payroll ADD COLUMN IF NOT EXISTS payroll_run_id TEXT;
 
+      -- Change Orders project attribution columns
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_id TEXT;
+      ALTER TABLE change_orders ADD COLUMN IF NOT EXISTS project_name TEXT;
+
       -- Site Material Directory & Delivery Tracking Ledger
       CREATE TABLE IF NOT EXISTS site_materials (
         id TEXT PRIMARY KEY,

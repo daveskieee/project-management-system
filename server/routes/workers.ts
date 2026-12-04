@@ -613,7 +613,7 @@ const handleBulkDeleteWorkers = async (req: Request, res: Response) => {
       deletedIds: Array.from(deletedSet)
     });
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    await client.query('ROLLBACK').catch(() => { });
     console.error('Error bulk deleting workers:', error);
     return res.status(500).json({ error: 'Failed to bulk delete workers.' });
   } finally {
